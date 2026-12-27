@@ -1,0 +1,19 @@
+# Segredos
+.env
+
+# Dados gerados (nao versionados; a amostra em data/sample/ e versionada)
+data/raw/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+
+# Fontes reais da clinica (NUNCA versionar: dados pessoais e do negocio)
+fontes/
+/*.xlsx
+
+# Material de trabalho interno (fica so no computador)
+docs/PLANO-pipeline-analitica-odonto.*
+docs/business-rules.md
