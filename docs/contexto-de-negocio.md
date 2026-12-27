@@ -37,9 +37,19 @@ Cada problema segue o mesmo caminho: o sintoma que aparece nos números, a causa
 ### 1. Vendas instáveis
 
 - **Sintoma:** um mês bate a meta, e o seguinte fica bem abaixo.
-- **Causa:** poucas consultas viram tratamento, e parte dos fechamentos é de valor baixo. A comissão da dentista de consultas é paga quando o paciente paga a entrada, mesmo que ele não pague o resto. Isso premia fechar, não fechar bem.
-- **Solução aplicada:** comissão sobre o que a clínica de fato recebe, liberada ao bater a meta, com bônus para tratamentos maiores. A dentista de consultas também acompanha os orçamentos em aberto.
-- **Como medir:** taxa de fechamento, valor fechado por dia e número de pacientes novos com tratamento acima de R$ 1.000.
+- **Causa:** falta de organização para manter vários canais de captação ao mesmo tempo. A clínica concentrava o esforço em um canal e esquecia os outros, e o foco estava no tráfego pago, que trazia pouco retorno. Quando esse canal enfraquecia, nada compensava, e as vendas caíam. Além disso, parte dos fechamentos é de valor baixo, e a comissão da dentista de consultas é paga quando o paciente paga a entrada, mesmo que ele não pague o resto.
+- **Solução aplicada:** orientação do comercial para trabalhar 5 canais de captação ao mesmo tempo, cada um com a sua estratégia e o seu acompanhamento de resultado. Canais diferentes trazem pacientes diferentes:
+
+| Canal | Como funciona |
+| --- | --- |
+| **Indicação** | A base de tudo. Cada paciente atendido é estimulado a indicar amigos e familiares |
+| **Listas de reativação** | Contato com pacientes antigos, faltosos e com orçamentos que não foram fechados |
+| **Social selling** | Contato no privado com quem interage com a clínica nas redes sociais, gerando leads orgânicos |
+| **Planejamento** | Revisão dos pacientes em tratamento para oferecer os tratamentos que ainda faltam |
+| **Tráfego pago** | Anúncios nas redes sociais e no Google |
+
+  A comissão passou a ser calculada sobre o que a clínica recebe, liberada ao bater a meta, com bônus para tratamentos maiores.
+- **Como medir:** consultas, taxa de fechamento e valor fechado **por canal**; quanto das vendas depende de um só canal; custo por paciente novo no tráfego pago; valor fechado por dia.
 
 ### 2. Gastos acima do que entra
 

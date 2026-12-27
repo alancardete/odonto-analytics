@@ -19,7 +19,7 @@ Na minha passagem pela clínica, vi de perto uma situação comum no setor: ela 
 
 | Sintoma | Causa | Solução que apliquei | Como medir |
 | --- | --- | --- | --- |
-| Vendas instáveis | Poucas consultas viram tratamento, e a comissão é paga na entrada, mesmo se o paciente não pagar o resto | Comissão sobre o que a clínica recebe, com bônus para tratamentos maiores | Taxa de fechamento e valor fechado por dia |
+| Vendas instáveis | A captação se concentra em um canal, o tráfego pago, que traz pouco retorno, e a comissão é paga na entrada, mesmo se o paciente não pagar o resto | Orientação do comercial para trabalhar 5 canais de captação ao mesmo tempo, cada um com estratégia própria, e comissão sobre o que a clínica recebe | Consultas, fechamentos e valor fechado por canal |
 | Gastos acima do que entra | O custo fixo subiu nos meses bons e não caiu depois | Limitar o custo fixo ao ponto de empate e organizar o estoque de materiais | Resultado do mês e ponto de empate |
 | Caixa apertado | A clínica antecipava as vendas no cartão e perdia 10% do valor | Empréstimo temporário com juros menores, para receber as parcelas sem antecipar e financiar a reforma | Custo da antecipação contra juros do empréstimo, e saldo de caixa |
 | Lucro menor que o esperado | O preço considera o dentista e uma margem, mas deixa de fora a cadeira e os impostos | Preço calculado pela hora clínica | Lucro real por procedimento |
