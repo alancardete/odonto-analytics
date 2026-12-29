@@ -8,29 +8,31 @@ from datetime import date
 
 SEMENTE = 42
 
-# Linha do tempo: 24 meses antes das mudanças e 12 meses depois
+# Linha do tempo: 21 meses antes das mudanças e 6 depois (até março de 2026)
 INICIO = date(2024, 1, 1)
-FIM = date(2026, 12, 31)
-MESES = 36
+FIM = date(2026, 3, 31)
+MESES = 27
 
-# Fases do cenário, pelo número do mês (1 a 36)
+# Fases do cenário, pelo número do mês (1 a 27)
 FASES = {
     "crescimento": range(1, 9),
     "expansao": range(9, 15),
-    "instabilidade": range(15, 25),
-    "depois": range(25, 37),
+    "instabilidade": range(15, 22),
+    "depois": range(22, 28),
 }
 
 # Data em que cada mudança começou. Separadas no tempo para dar para medir cada uma.
 MARCOS = [
     ("caixa", date(2024, 9, 1), "Empréstimo contratado; o cartão deixa de ser antecipado"),
-    ("gastos", date(2026, 1, 1), "Custo fixo limitado ao ponto de empate e estoque por consultório"),
-    ("comercial", date(2026, 1, 1), "Comercial passa a trabalhar os 5 canais de captação"),
-    ("comissao", date(2026, 1, 1), "Comissão sobre o valor recebido, liberada ao bater a meta"),
-    ("credito", date(2026, 2, 1), "Score antes do carnê e entrada integral"),
-    ("cobranca", date(2026, 2, 1), "Régua de cobrança com controle diário"),
-    ("preco", date(2026, 3, 1), "Preços revistos pela hora clínica"),
-    ("ortodontia", date(2026, 3, 1), "Mensalidade recorrente na ortodontia convencional"),
+    ("emprestimo", date(2025, 7, 1), "Amortização todo mês, além da parcela, para quitar o empréstimo antes"),
+    ("gastos", date(2025, 10, 1), "Custo fixo limitado ao ponto de empate e estoque por consultório"),
+    ("comercial", date(2025, 10, 1), "Comercial passa a trabalhar os 5 canais de captação"),
+    ("comissao", date(2025, 10, 1), "Comissão sobre o valor recebido, liberada ao bater a meta"),
+    ("agenda", date(2025, 10, 1), "Agenda reprogramada: o clínico geral faz consulta nos dias sem a dentista de consultas"),
+    ("credito", date(2025, 11, 1), "Score antes do carnê e entrada integral"),
+    ("cobranca", date(2025, 11, 1), "Régua de cobrança com controle diário"),
+    ("preco", date(2025, 12, 1), "Preços revistos pela hora clínica"),
+    ("ortodontia", date(2025, 12, 1), "Mensalidade recorrente na ortodontia convencional"),
 ]
 
 FERIADOS = [
@@ -38,8 +40,7 @@ FERIADOS = [
     "2024-11-15", "2024-11-20", "2024-12-25",
     "2025-01-01", "2025-03-03", "2025-03-04", "2025-04-18", "2025-04-21", "2025-05-01",
     "2025-06-19", "2025-11-20", "2025-12-25",
-    "2026-01-01", "2026-02-16", "2026-02-17", "2026-04-03", "2026-04-21", "2026-05-01",
-    "2026-06-04", "2026-09-07", "2026-10-12", "2026-11-02", "2026-11-20", "2026-12-25",
+    "2026-01-01", "2026-02-16", "2026-02-17",
 ]
 
 # Sazonalidade: dezembro e janeiro com menos movimento
@@ -54,12 +55,17 @@ CONSULTORIOS = ["Consultório 1", "Consultório 2", "Consultório 3"]
 
 # Dentistas fictícios: especialidade, consultório e dias da semana (0 = segunda)
 DENTISTAS = [
-    ("Dra. Camila Andrade", "Consultas", 1, [0, 1, 2, 3, 4]),
+    ("Dra. Camila Andrade", "Consultas", 1, [0, 1, 3]),
     ("Dr. Rodrigo Teixeira", "Clínico geral", 2, [0, 1, 2, 3, 4]),
     ("Dra. Letícia Barros", "Ortodontia", 3, [0, 1, 2]),
     ("Dr. Marcelo Fonseca", "Cirurgia", 3, [3, 4]),
 ]
 DIA_EXTRA_ORTODONTIA = 2  # quarta só abre se segunda e terça lotarem
+
+# Antes da agenda nova, nos dias sem a dentista de consultas o paciente espera o próximo dia dela
+PARTE_DESISTE_SEM_CONSULTA = 0.25
+# Depois, o clínico geral faz a consulta desses dias; o pós-consulta (planejamento) segue com ela
+DIAS_CONSULTA_CLINICO = [2, 4]
 
 CANAIS = ["Indicação", "Lista de reativação", "Social selling", "Planejamento", "Tráfego pago"]
 
@@ -85,14 +91,13 @@ VARIACAO_PRECO = {
 DURACAO_CIRURGIA = ([30, 60, 90, 120], [0.15, 0.25, 0.35, 0.25])
 DURACAO_RESTAURACAO = [40, 45, 50]
 
-# Preços revistos pela hora clínica (marco "preco"):
-# preço = custo sem imposto ÷ (1 − imposto − margem), arredondado. Só estes não cobriam.
-MARGEM_ALVO = 0.40
+# Preços revistos pela hora clínica (marco "preco"). Os dois já cobriam a hora clínica.
+# A cirurgia ficava abaixo da margem alvo de 40%; a manutenção ortodôntica já passava dela
+# e teve só um reajuste.
 PRECOS_REVISTOS = {"Cirurgia": 665.00, "Manutenção ortodôntica": 175.00}
 AUMENTO_VARIACAO_CIRURGIA = 1.24
 
-# Consulta avaliativa
-CONSULTA_VALOR = 290.00
+# Consulta inicial
 CONSULTA_DURACAO = 30
 PARTE_MENOR_12 = 0.10   # sempre pagam
 PARTE_PAGA_MAIOR_12 = 0.05  # poderiam doar, mas pagam
@@ -102,7 +107,7 @@ CONSULTAS_POR_CANAL = {
     "crescimento": {"Tráfego pago": 75, "Indicação": 9, "Lista de reativação": 3, "Social selling": 2, "Planejamento": 5},
     "expansao": {"Tráfego pago": 58, "Indicação": 9, "Lista de reativação": 3, "Social selling": 2, "Planejamento": 5},
     "instabilidade": {"Tráfego pago": 56, "Indicação": 9, "Lista de reativação": 3, "Social selling": 2, "Planejamento": 5},
-    "depois": {"Tráfego pago": 22, "Indicação": 17, "Lista de reativação": 10, "Social selling": 9, "Planejamento": 9},
+    "depois": {"Tráfego pago": 24, "Indicação": 23, "Lista de reativação": 14, "Social selling": 12, "Planejamento": 15},
 }
 # Na instabilidade, o tráfego pago alterna meses bons e fracos
 OSCILACAO_TRAFEGO = {"crescimento": 0.08, "expansao": 0.18, "instabilidade": 0.38, "depois": 0.10}
@@ -176,7 +181,6 @@ PERFIS_ANTES = {"bom": (0.68, (0, 6), 0.0), "medio": (0.19, (4, 45), 0.22), "rui
 PERFIS_DEPOIS = {"bom": (0.78, (0, 4), 0.0), "medio": (0.16, (3, 20), 0.18), "ruim": (0.06, (8, 40), 0.55)}
 PARTE_PONTUAL = {"bom": 0.88, "medio": 0.35, "ruim": 0.15}
 PARTE_ENTRADA_DIVIDIDA_ANTES = 0.40
-PARTE_PERFIL_RUIM_ENTRE_RECUSADOS = 0.55
 
 # Crédito (depois)
 SCORE_MEDIO = 620
@@ -221,6 +225,9 @@ DIA_PAGAMENTO_IMPOSTO = 20
 
 SALDO_INICIAL = 28000.00
 EMPRESTIMO = {"data": date(2024, 9, 2), "valor": 180000.00, "taxa_mensal": 0.018, "parcelas": 36}
+# Amortização além da parcela: (quanto o lucro cresceu sobre o mês anterior, parte da parcela paga a mais)
+FAIXAS_AMORTIZACAO = [(0.00, 0.60), (0.20, 1.00), (0.40, 1.50)]  # a primeira é o mínimo, vale todo mês
+REFORMA = [(date(2024, 9, 16), 17500.00), (date(2024, 10, 15), 17500.00)]  # paga com o empréstimo
 
 META_MENSAL = 125000.00
 META_IDEAL = 150000.00
@@ -233,8 +240,8 @@ COMISSAO_DEPOIS = {
     "bonus": (11500.00, 290.00),
 }
 
-PACIENTES_ANTIGOS = 650
-TRATAMENTOS_EM_ANDAMENTO = 35  # fechados antes do início, já pagos   # cadastrados antes do início, para a lista de reativação
+PACIENTES_ANTIGOS = 650  # cadastrados antes do início, já tinham terminado o tratamento
+TRATAMENTOS_EM_ANDAMENTO = 35  # fechados antes do início, já pagos
 MESES_SEM_VISITA_REVISAO = 6
 
 # Detalhes de comportamento

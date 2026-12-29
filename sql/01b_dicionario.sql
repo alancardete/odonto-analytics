@@ -61,12 +61,12 @@ COMMENT ON COLUMN categoria_financeira.id_categoria IS 'Identificador da categor
 COMMENT ON COLUMN categoria_financeira.id_categoria_pai IS 'Categoria que agrupa esta (os itens de custo fixo ficam em Custos fixos).';
 COMMENT ON COLUMN categoria_financeira.nome IS 'Nome da categoria.';
 COMMENT ON COLUMN categoria_financeira.tipo IS 'Receita (soma no caixa) ou despesa (subtrai).';
-COMMENT ON COLUMN categoria_financeira.grupo IS 'Para que a categoria serve na análise: venda, fixo, variável, eventual, devolução, financiamento, antecipação ou saldo inicial.';
+COMMENT ON COLUMN categoria_financeira.grupo IS 'Para que a categoria serve na análise: venda, fixo, variável, eventual, devolução, financiamento, amortização, investimento, antecipação ou saldo inicial.';
 
-COMMENT ON TABLE consulta IS 'Uma consulta realizada: avaliativa, de planejamento ou de revisão. É um tipo de procedimento.';
+COMMENT ON TABLE consulta IS 'Uma consulta realizada: inicial, de planejamento ou de revisão. É um tipo de procedimento.';
 COMMENT ON COLUMN consulta.id_consulta IS 'O mesmo identificador do procedimento.';
 COMMENT ON COLUMN consulta.id_canal IS 'Canal de onde o paciente veio.';
-COMMENT ON COLUMN consulta.tipo IS 'Avaliativa (paciente novo), planejamento (paciente em tratamento, canal Planejamento) ou revisão (mais de 6 meses sem vir, canal Lista de reativação).';
+COMMENT ON COLUMN consulta.tipo IS 'Inicial (resolve a demanda principal), planejamento (paciente que já fechou tratamento volta para ver as outras demandas; canal Planejamento) ou revisão (terminou tudo o que foi aprovado e volta 6 meses depois; canal Lista de reativação).';
 COMMENT ON COLUMN consulta.modalidade IS 'Como foi paga: doação (isenta com 2 kg de alimento ou um brinquedo), paga, ou menor de 12 anos (sempre paga).';
 
 COMMENT ON TABLE consultorio IS 'Um consultório (cadeira) da clínica.';
@@ -85,6 +85,13 @@ COMMENT ON COLUMN emprestimo.data_contratacao IS 'Dia em que o dinheiro entrou.'
 COMMENT ON COLUMN emprestimo.valor IS 'Valor emprestado, em reais.';
 COMMENT ON COLUMN emprestimo.taxa_mensal IS 'Juros ao mês (0,018 = 1,8%).';
 COMMENT ON COLUMN emprestimo.qtd_parcelas IS 'Número de parcelas.';
+
+COMMENT ON TABLE faixa_amortizacao IS 'Regra de quanto pagar além da parcela do empréstimo, conforme o lucro cresce.';
+COMMENT ON COLUMN faixa_amortizacao.id_faixa IS 'Identificador da faixa.';
+COMMENT ON COLUMN faixa_amortizacao.id_emprestimo IS 'Empréstimo que a regra amortiza.';
+COMMENT ON COLUMN faixa_amortizacao.vigencia_inicio IS 'Dia em que a regra começou.';
+COMMENT ON COLUMN faixa_amortizacao.crescimento_minimo IS 'Quanto o lucro precisa crescer sobre o mês anterior (0,20 = 20%). Zero é o mínimo, pago todo mês.';
+COMMENT ON COLUMN faixa_amortizacao.parte_da_parcela IS 'Quanto pagar a mais, em parte da parcela (0,60 = 60%).';
 
 COMMENT ON TABLE escala IS 'Um período (manhã ou tarde) de um consultório com um dentista.';
 COMMENT ON COLUMN escala.id_escala IS 'Identificador do período.';
@@ -127,7 +134,7 @@ COMMENT ON COLUMN item_tratamento.data_cancelamento IS 'Dia em que o item foi ca
 
 COMMENT ON TABLE marco_mudanca IS 'Data em que uma mudança de processo começou. Separa o antes do depois.';
 COMMENT ON COLUMN marco_mudanca.id_marco IS 'Identificador do marco.';
-COMMENT ON COLUMN marco_mudanca.area IS 'Área da mudança: comercial, comissão, crédito, cobrança, ortodontia, preço, caixa ou gastos.';
+COMMENT ON COLUMN marco_mudanca.area IS 'Área da mudança: comercial, comissão, crédito, cobrança, ortodontia, preço, caixa, gastos, agenda ou empréstimo.';
 COMMENT ON COLUMN marco_mudanca.data_inicio IS 'Dia em que a mudança começou.';
 COMMENT ON COLUMN marco_mudanca.descricao IS 'O que mudou.';
 
@@ -141,7 +148,7 @@ COMMENT ON COLUMN movimentacao.id_categoria IS 'Categoria; o tipo dela diz se so
 COMMENT ON COLUMN movimentacao.id_parcela IS 'Parcela recebida, quando é recebimento de tratamento.';
 COMMENT ON COLUMN movimentacao.id_procedimento IS 'Consulta paga na hora.';
 COMMENT ON COLUMN movimentacao.id_tratamento IS 'Tratamento devolvido, quando é devolução.';
-COMMENT ON COLUMN movimentacao.id_emprestimo IS 'Empréstimo, quando é o valor recebido ou uma parcela.';
+COMMENT ON COLUMN movimentacao.id_emprestimo IS 'Empréstimo, quando é o valor recebido, uma parcela ou uma amortização extra.';
 COMMENT ON COLUMN movimentacao.data IS 'Dia em que o dinheiro entrou ou saiu.';
 COMMENT ON COLUMN movimentacao.valor IS 'Valor, sempre positivo.';
 COMMENT ON COLUMN movimentacao.descricao IS 'Detalhe livre (por exemplo, o dentista do repasse).';

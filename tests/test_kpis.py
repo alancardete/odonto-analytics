@@ -228,6 +228,12 @@ def test_inadimplencia_ignora_parcela_renegociada():
     assert k.inadimplencia(p) == 0.0
 
 
+def test_inadimplencia_contando_a_renegociada_como_nao_paga():
+    p = pd.DataFrame([parcela("2025-01-10", 100.0, substituida=True),
+                      parcela("2025-01-10", 100.0, pago=100.0, dias_ate_pagar=0)])
+    assert k.inadimplencia(p, contar_renegociadas=True) == pytest.approx(0.5)
+
+
 def test_inadimplencia_sem_parcelas():
     assert k.inadimplencia(pd.DataFrame([parcela("2025-04-10", 100.0)])) == 0.0
 
@@ -260,16 +266,137 @@ def test_mensalidade_nao_cobrada_conta_zero_nos_meses_cobrados():
     assert s[JAN] == 150.0 and s[FEV] == 0.0
 
 
+def test_mensalidade_cobrada_so_soma_o_que_foi_cobrado():
+    o = pd.DataFrame({"mes": [JAN, JAN, FEV], "mensalidade": [150.0, 160.0, 150.0],
+                      "cobrado": [False, True, False]})
+    s = k.mensalidade_cobrada(o)
+    assert s[JAN] == 160.0 and s[FEV] == 0.0
+
+
+def test_custo_fixo_ignora_os_outros_gastos():
+    m = mov([[JAN, "despesa", "fixo", 1000.0, "Aluguel", "Custos fixos"],
+             [JAN, "despesa", "fixo", 500.0, "Energia", "Custos fixos"],
+             [JAN, "despesa", "variavel", 200.0, "Impostos", "Impostos"]])
+    assert k.custo_fixo_mensal(m)[JAN] == 1500.0
+
+
+def test_margem_do_resultado():
+    caixa = pd.DataFrame({"entradas": [100.0, 300.0], "resultado": [-20.0, 60.0]})
+    assert k.margem_do_resultado(caixa) == pytest.approx(0.1)
+
+
+def test_peso_do_custo_fixo():
+    assert k.peso_do_custo_fixo(pd.Series([40.0, 60.0]), pd.Series([100.0, 100.0])) == pytest.approx(0.5)
+
+
+def test_folga_sobre_o_empate_fica_negativa_abaixo_dele():
+    assert k.folga_sobre_o_empate(pd.Series([100.0]), pd.Series([80.0])) == pytest.approx(0.2)
+    assert k.folga_sobre_o_empate(pd.Series([100.0]), pd.Series([120.0])) == pytest.approx(-0.2)
+
+
+def test_cobertura_da_divida_conta_a_amortizacao_extra():
+    caixa = pd.DataFrame({"resultado_operacional": [200.0, 400.0], "parcela_emprestimo": [100.0, 100.0],
+                          "amortizacao_extra": [50.0, 50.0]})
+    assert k.cobertura_da_divida(caixa) == pytest.approx(2.0)
+
+
+def test_amortizacao_extra_sai_do_resultado_e_a_reforma_nao():
+    m = mov([[JAN, "receita", "venda", 1000.0, "Recebimento", "Recebimento"],
+             [JAN, "despesa", "financiamento", 200.0, "Parcela", "Parcela"],
+             [JAN, "despesa", "amortizacao", 120.0, "Extra", "Extra"],
+             [JAN, "despesa", "investimento", 500.0, "Reforma", "Reforma"]])
+    assert k.caixa_mensal(m).loc[JAN, "resultado"] == pytest.approx(680.0)
+    assert k.saldo_acumulado(m)[JAN] == pytest.approx(180.0)  # a reforma sai da conta
+
+
+def test_amortizacao_extra_diminui_os_juros_do_mes_seguinte():
+    m = mov([[JAN, "despesa", "financiamento", 110.0, "Parcela", "Parcela"],
+             [JAN, "despesa", "amortizacao", 100.0, "Extra", "Extra"],
+             [FEV, "despesa", "financiamento", 110.0, "Parcela", "Parcela"]])
+    e = pd.DataFrame({"valor": [1000.0], "taxa_mensal": [0.01]})
+    assert k.antecipacao_e_juros_mensal(m, e)["juros"][FEV] == pytest.approx(8.0)  # 1% de 800
+    assert k.amortizacao_mensal(m, e)[JAN] == pytest.approx(200.0)
+
+
+def test_simular_divida_quita_antes_com_extra():
+    sem = k.simular_divida(1000.0, 0.01, 110.0, 0.0, JAN)
+    com = k.simular_divida(1000.0, 0.01, 110.0, 100.0, JAN)
+    assert sem["saldo"].iloc[-1] == com["saldo"].iloc[-1] == 0
+    assert len(com) < len(sem) and com["juros"].sum() < sem["juros"].sum()
+    assert com["saldo"].iloc[1] == pytest.approx(800.0)
+    with pytest.raises(ValueError):
+        k.simular_divida(1000.0, 0.01, 10.0, 0.0, JAN)  # só paga os juros
+
+
+def test_regra_de_amortizacao():
+    faixas = pd.DataFrame({"vigencia_inicio": [FEV] * 3, "crescimento_minimo": [0.0, 0.2, 0.4],
+                           "parte_da_parcela": [0.6, 1.0, 1.5]})
+    meses = pd.date_range(JAN, periods=7, freq="MS")
+    # prejuízo, volta ao lucro, +20%, +50%, queda, e +19%
+    lucro = [-50.0, 100.0, 120.0, 180.0, 90.0, 107.0, 107.0]
+    caixa = pd.DataFrame({"resultado": lucro, "amortizacao_extra": 0.0, "parcela_emprestimo": 10.0}, index=meses)
+    t = k.regra_de_amortizacao(caixa, faixas)
+    assert list(t["parte"]) == [0.6, 1.0, 1.5, 0.6, 0.6, 0.6]  # janeiro é anterior à regra
+    assert t["valor"].iloc[2] == pytest.approx(15.0)
+
+
+def test_saldo_devedor():
+    m = mov([[FEV, "despesa", "financiamento", 110.0, "Parcela", "Parcela"],
+             [FEV, "despesa", "amortizacao", 50.0, "Extra", "Extra"]])
+    e = pd.DataFrame({"valor": [1000.0], "taxa_mensal": [0.01], "data_contratacao": [JAN]})
+    s = k.saldo_devedor(m, e)
+    assert s[JAN] == 1000.0 and s[FEV] == pytest.approx(850.0)  # 160 pagos, 10 de juros
+
+
+def test_planos_ate_quitar():
+    t = k.planos_ate_quitar(1000.0, 0.01, 110.0, JAN, (0.0, 1.0))
+    assert t.loc[1.0, "meses"] < t.loc[0.0, "meses"]
+    assert t.loc[0.0, "economia"] == 0 and t.loc[1.0, "economia"] > 0
+
+
+def test_lucro_sem_divida():
+    m = mov([[JAN, "receita", "venda", 1000.0, "Recebimento", "Recebimento"],
+             [JAN, "despesa", "fixo", 600.0, "Aluguel", "Custos fixos"],
+             [JAN, "despesa", "financiamento", 200.0, "Parcela", "Parcela"],
+             [JAN, "despesa", "amortizacao", 120.0, "Extra", "Extra"]])
+    s = k.lucro_sem_divida(k.caixa_mensal(m))
+    assert s["com"] == pytest.approx(80.0) and s["sem"] == pytest.approx(400.0)
+    assert s["margem_sem"] == pytest.approx(0.4)
+
+
+def test_quitar_de_uma_vez():
+    q = k.quitar_de_uma_vez(150.0, 50.0, 80.0)
+    assert q["resta"] == 100.0 and q["meses_de_despesa"] == pytest.approx(1.25)
+    assert k.quitar_de_uma_vez(40.0, 50.0, 80.0)["resta"] < 0  # o caixa não paga a dívida
+
+
+def test_amortizacao_e_a_parcela_sem_os_juros():
+    m = mov([[JAN, "receita", "venda", 5000.0, "Recebimento", "Recebimento"],
+             [JAN, "despesa", "financiamento", 110.0, "Parcela", "Parcela"],
+             [FEV, "despesa", "financiamento", 110.0, "Parcela", "Parcela"]])
+    e = pd.DataFrame({"valor": [1000.0], "taxa_mensal": [0.01]})
+    a = k.amortizacao_mensal(m, e)
+    assert a[JAN] == pytest.approx(100.0)          # juros de 10 sobre 1.000
+    assert a[FEV] == pytest.approx(101.0)          # juros de 9 sobre 900
+
+
+def test_atendimentos_conta_so_os_realizados():
+    a = pd.DataFrame({"mes": [JAN, JAN, JAN, FEV], "status": ["realizado", "realizado", "falta", "realizado"]})
+    s = k.atendimentos_mensal(a)
+    assert s[JAN] == 2 and s[FEV] == 1
+
+
 # ---------------- Antes e depois ----------------
 
 def test_comparar_antes_depois():
-    meses = pd.date_range("2025-01-01", periods=24, freq="MS")
-    s = pd.Series([100.0] * 12 + [150.0] * 12, index=meses)
-    r = k.comparar_antes_depois(s, pd.Timestamp("2026-01-01"))
+    # os meses mais antigos (50) ficam fora da janela de 6 meses
+    meses = pd.date_range("2025-01-01", periods=18, freq="MS")
+    s = pd.Series([50.0] * 3 + [100.0] * 6 + [150.0] * 6 + [50.0] * 3, index=meses)
+    r = k.comparar_antes_depois(s, pd.Timestamp("2025-10-01"))
     assert r == {"antes": 100.0, "depois": 150.0, "variacao": 0.5}
 
 
 def test_inicio_das_mudancas_ignora_o_emprestimo():
-    m = pd.DataFrame({"area": ["caixa", "comercial", "credito"],
-                      "data_inicio": pd.to_datetime(["2024-09-01", "2026-01-01", "2026-02-01"])})
-    assert k.inicio_das_mudancas(m) == pd.Timestamp("2026-01-01")
+    m = pd.DataFrame({"area": ["caixa", "emprestimo", "comercial", "credito"],
+                      "data_inicio": pd.to_datetime(["2024-09-01", "2025-07-01", "2025-10-01", "2025-11-01"])})
+    assert k.inicio_das_mudancas(m) == pd.Timestamp("2025-10-01")

@@ -18,12 +18,13 @@ AMOSTRA = RAIZ / "data" / "sample"
 VISOES = [
     "vw_data_referencia", "vw_procedimento", "vw_agenda", "vw_horas_cadeira", "vw_consulta",
     "vw_tratamento", "vw_parcela", "vw_movimentacao", "vw_ortodontia_mes", "vw_marco",
-    "vw_emprestimo", "vw_meta", "vw_prontuario",
+    "vw_emprestimo", "vw_faixa_amortizacao", "vw_meta", "vw_prontuario",
 ]
 
 COLUNAS_DATA = {
     "data", "mes", "vencimento", "data_referencia", "emissao", "data_pagamento", "data_fechamento",
     "data_conclusao", "data_cancelamento", "mes_vencimento", "data_inicio", "data_contratacao", "data_hora",
+    "vigencia_inicio",
 }
 
 
@@ -62,6 +63,8 @@ def carregar(usar_banco=None):
 def salvar_amostra():
     AMOSTRA.mkdir(parents=True, exist_ok=True)
     for nome, df in carregar(usar_banco=True).items():
+        # a visão não garante a ordem das linhas; ordenar deixa o arquivo igual a cada carga
+        df = df.sort_values(list(df.columns), kind="stable", na_position="last").reset_index(drop=True)
         df.to_csv(AMOSTRA / f"vw_{nome}.csv.gz", index=False, compression={"method": "gzip", "mtime": 0})
         print(f"vw_{nome:20s} {len(df):7d} linhas")
 

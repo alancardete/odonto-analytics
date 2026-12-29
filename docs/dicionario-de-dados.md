@@ -2,7 +2,7 @@
 
 Gerado a partir do banco por `python -m src.etl.dicionario`. Os dados são fictícios.
 
-São 31 tabelas no schema `clinica`. **PK** é a chave primária; **FK → tabela** é a chave estrangeira. Valores em reais usam `numeric(12,2)`.
+São 32 tabelas no schema `clinica`. **PK** é a chave primária; **FK → tabela** é a chave estrangeira. Valores em reais usam `numeric(12,2)`.
 
 ## Visões da análise
 
@@ -12,6 +12,7 @@ São 31 tabelas no schema `clinica`. **PK** é a chave primária; **FK → tabel
 | `vw_consulta` | Uma consulta, o canal de origem e o valor que ela fechou. |
 | `vw_data_referencia` | A data em que a situação das parcelas é medida: o último dia dos dados. |
 | `vw_emprestimo` | Os dados do empréstimo, para calcular os juros. |
+| `vw_faixa_amortizacao` | A regra de quanto amortizar além da parcela do empréstimo. |
 | `vw_horas_cadeira` | As horas de cadeira disponíveis em um dia útil de um consultório. |
 | `vw_marco` | As datas das mudanças. |
 | `vw_meta` | A meta de vendas de cada mês. |
@@ -19,8 +20,8 @@ São 31 tabelas no schema `clinica`. **PK** é a chave primária; **FK → tabel
 | `vw_ortodontia_mes` | Um mês de um paciente da ortodontia convencional: se veio e se foi cobrado. |
 | `vw_parcela` | Uma parcela e a sua situação na data de referência: paga, a vencer, em atraso ou renegociada, com a faixa de atraso. |
 | `vw_procedimento` | Um atendimento realizado, com valor líquido, duração, dentista e custo direto. |
-| `vw_prontuario` | Um acontecimento na história do paciente. |
-| `vw_tratamento` | Um tratamento fechado, com valor vendido e canal de origem. |
+| `vw_prontuario` | Um acontecimento na história do paciente. O tratamento fechado mostra o valor vendido; o cancelamento mostra o valor dos itens não feitos. |
+| `vw_tratamento` | Um tratamento fechado, com valor vendido (todos os itens, inclusive os cancelados depois) e canal de origem. |
 
 ## acao_cobranca
 
@@ -120,17 +121,17 @@ Uma categoria de entrada ou saída do caixa.
 | `id_categoria_pai` | smallint | sim | FK → categoria_financeira | Categoria que agrupa esta (os itens de custo fixo ficam em Custos fixos). |
 | `nome` | text | não |  | Nome da categoria. |
 | `tipo` | text | não |  | Receita (soma no caixa) ou despesa (subtrai). |
-| `grupo` | text | não |  | Para que a categoria serve na análise: venda, fixo, variável, eventual, devolução, financiamento, antecipação ou saldo inicial. |
+| `grupo` | text | não |  | Para que a categoria serve na análise: venda, fixo, variável, eventual, devolução, financiamento, amortização, investimento, antecipação ou saldo inicial. |
 
 ## consulta
 
-Uma consulta realizada: avaliativa, de planejamento ou de revisão. É um tipo de procedimento.
+Uma consulta realizada: inicial, de planejamento ou de revisão. É um tipo de procedimento.
 
 | Coluna | Tipo | Vazio? | Chave | Significado |
 | --- | --- | --- | --- | --- |
 | `id_consulta` | bigint | não | PK FK → procedimento | O mesmo identificador do procedimento. |
 | `id_canal` | smallint | não | FK → canal_captacao | Canal de onde o paciente veio. |
-| `tipo` | text | não |  | Avaliativa (paciente novo), planejamento (paciente em tratamento, canal Planejamento) ou revisão (mais de 6 meses sem vir, canal Lista de reativação). |
+| `tipo` | text | não |  | Inicial (resolve a demanda principal), planejamento (paciente que já fechou tratamento volta para ver as outras demandas; canal Planejamento) ou revisão (terminou tudo o que foi aprovado e volta 6 meses depois; canal Lista de reativação). |
 | `modalidade` | text | não |  | Como foi paga: doação (isenta com 2 kg de alimento ou um brinquedo), paga, ou menor de 12 anos (sempre paga). |
 
 ## consultorio
@@ -185,6 +186,18 @@ Uma especialidade odontológica.
 | --- | --- | --- | --- | --- |
 | `id_especialidade` | smallint | não | PK | Identificador da especialidade. |
 | `nome` | text | não |  | Consultas, clínico geral, ortodontia ou cirurgia. |
+
+## faixa_amortizacao
+
+Regra de quanto pagar além da parcela do empréstimo, conforme o lucro cresce.
+
+| Coluna | Tipo | Vazio? | Chave | Significado |
+| --- | --- | --- | --- | --- |
+| `id_faixa` | smallint | não | PK | Identificador da faixa. |
+| `id_emprestimo` | smallint | não | FK → emprestimo | Empréstimo que a regra amortiza. |
+| `vigencia_inicio` | date | não |  | Dia em que a regra começou. |
+| `crescimento_minimo` | numeric(5,4) | não |  | Quanto o lucro precisa crescer sobre o mês anterior (0,20 = 20%). Zero é o mínimo, pago todo mês. |
+| `parte_da_parcela` | numeric(5,4) | não |  | Quanto pagar a mais, em parte da parcela (0,60 = 60%). |
 
 ## faixa_comissao
 
@@ -241,7 +254,7 @@ Data em que uma mudança de processo começou. Separa o antes do depois.
 | Coluna | Tipo | Vazio? | Chave | Significado |
 | --- | --- | --- | --- | --- |
 | `id_marco` | smallint | não | PK | Identificador do marco. |
-| `area` | text | não |  | Área da mudança: comercial, comissão, crédito, cobrança, ortodontia, preço, caixa ou gastos. |
+| `area` | text | não |  | Área da mudança: comercial, comissão, crédito, cobrança, ortodontia, preço, caixa, gastos, agenda ou empréstimo. |
 | `data_inicio` | date | não |  | Dia em que a mudança começou. |
 | `descricao` | text | não |  | O que mudou. |
 
@@ -265,7 +278,7 @@ Um valor que entrou ou saiu do caixa.
 | `id_parcela` | bigint | sim | FK → parcela | Parcela recebida, quando é recebimento de tratamento. |
 | `id_procedimento` | bigint | sim | FK → procedimento | Consulta paga na hora. |
 | `id_tratamento` | bigint | sim | FK → tratamento | Tratamento devolvido, quando é devolução. |
-| `id_emprestimo` | smallint | sim | FK → emprestimo | Empréstimo, quando é o valor recebido ou uma parcela. |
+| `id_emprestimo` | smallint | sim | FK → emprestimo | Empréstimo, quando é o valor recebido, uma parcela ou uma amortização extra. |
 | `data` | date | não |  | Dia em que o dinheiro entrou ou saiu. |
 | `valor` | numeric(12,2) | não |  | Valor, sempre positivo. |
 | `descricao` | text | sim |  | Detalhe livre (por exemplo, o dentista do repasse). |

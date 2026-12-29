@@ -189,6 +189,9 @@ SELECT area, data_inicio, descricao FROM marco_mudanca;
 CREATE OR REPLACE VIEW vw_emprestimo AS
 SELECT id_emprestimo, data_contratacao, valor, taxa_mensal, qtd_parcelas FROM emprestimo;
 
+CREATE OR REPLACE VIEW vw_faixa_amortizacao AS
+SELECT id_emprestimo, vigencia_inicio, crescimento_minimo, parte_da_parcela FROM faixa_amortizacao;
+
 CREATE OR REPLACE VIEW vw_meta AS
 SELECT mes, meta_vendas FROM meta_mensal;
 
@@ -197,10 +200,11 @@ COMMENT ON VIEW vw_procedimento    IS 'Um atendimento realizado, com valor líqu
 COMMENT ON VIEW vw_agenda          IS 'Um horário marcado e o que aconteceu com ele.';
 COMMENT ON VIEW vw_horas_cadeira   IS 'As horas de cadeira disponíveis em um dia útil de um consultório.';
 COMMENT ON VIEW vw_consulta        IS 'Uma consulta, o canal de origem e o valor que ela fechou.';
-COMMENT ON VIEW vw_tratamento      IS 'Um tratamento fechado, com valor vendido e canal de origem.';
+COMMENT ON VIEW vw_tratamento      IS 'Um tratamento fechado, com valor vendido (todos os itens, inclusive os cancelados depois) e canal de origem.';
 COMMENT ON VIEW vw_parcela         IS 'Uma parcela e a sua situação na data de referência: paga, a vencer, em atraso ou renegociada, com a faixa de atraso.';
 COMMENT ON VIEW vw_movimentacao    IS 'Uma entrada ou saída do caixa, com categoria, grupo e sinal.';
 COMMENT ON VIEW vw_ortodontia_mes  IS 'Um mês de um paciente da ortodontia convencional: se veio e se foi cobrado.';
 COMMENT ON VIEW vw_marco           IS 'As datas das mudanças.';
 COMMENT ON VIEW vw_emprestimo      IS 'Os dados do empréstimo, para calcular os juros.';
+COMMENT ON VIEW vw_faixa_amortizacao IS 'A regra de quanto amortizar além da parcela do empréstimo.';
 COMMENT ON VIEW vw_meta            IS 'A meta de vendas de cada mês.';

@@ -28,7 +28,7 @@ TABELAS = [
     "agendamento", "procedimento", "consulta", "tratamento", "pausa_tratamento",
     "item_tratamento", "agendamento_item", "forma_pagamento", "renegociacao",
     "parcela", "analise_credito", "regua_cobranca", "acao_cobranca",
-    "anotacao_prontuario", "categoria_financeira", "emprestimo", "movimentacao",
+    "anotacao_prontuario", "categoria_financeira", "emprestimo", "faixa_amortizacao", "movimentacao",
     "meta_mensal", "regra_comissao", "faixa_comissao", "marco_mudanca",
 ]
 
@@ -63,6 +63,9 @@ class Gerador:
         self.ids = defaultdict(int)
         self.marco = {area: inicio for area, inicio, _ in P.MARCOS}
         self.uso = defaultdict(int)
+        self.ocupado = defaultdict(list)   # (paciente, dia) -> horários já marcados
+        self.pausas = defaultdict(list)    # tratamento -> pausas (linha da tabela e anotação)
+        self.numero_parcela = defaultdict(int)
         self.escala = {}
         self.pacientes = {}
         self.com_tratamento = []
@@ -157,8 +160,9 @@ class Gerador:
             d += UM_DIA
         camila = self.dent["Consultas"]
         for d in self.dias_uteis:
-            for periodo in P.PERIODOS:
-                self.abrir_escala(d, camila, periodo)
+            if d.weekday() in camila["dias"]:
+                for periodo in P.PERIODOS:
+                    self.abrir_escala(d, camila, periodo)
 
     def novo_paciente(self, cadastro, menor_12=False):
         idade = self.sorteio(*P.IDADE_MENOR_12) if menor_12 else self.sorteio(*P.IDADE_ADULTO)
@@ -166,8 +170,14 @@ class Gerador:
         i = self.novo_id("paciente")
         self.add("paciente", id_paciente=i, nome=self.fake.name(), data_nascimento=nascimento,
                  data_cadastro=cadastro)
-        self.pacientes[i] = {"nascimento": nascimento, "ultima_visita": cadastro}
+        # livre_em: data em que terminou tudo o que foi aprovado (None = nunca teve tratamento)
+        self.pacientes[i] = {"nascimento": nascimento, "cadastro": cadastro, "ultima_visita": cadastro, "livre_em": None,
+                             "fechou_em": date.max}
         return i
+
+    def terminar_em(self, paciente, fim):
+        atual = self.pacientes[paciente]["livre_em"]
+        self.pacientes[paciente]["livre_em"] = fim if atual is None else max(atual, fim)
 
     # ---------- agenda ----------
 
@@ -180,7 +190,11 @@ class Gerador:
             self.escala[chave] = i
         return self.escala[chave]
 
-    def achar_horario(self, dentista, desde, duracao, dias=None, ate=None, pausas=()):
+    def livre(self, paciente, d, inicio, duracao):
+        fim = inicio + timedelta(minutes=duracao)
+        return all(fim <= a or b <= inicio for a, b in self.ocupado[(paciente, d)])
+
+    def achar_horario(self, dentista, desde, duracao, dias=None, ate=None, pausas=(), paciente=None):
         dias = dias if dias is not None else dentista["dias"]
         ate = ate or P.FIM
         k = bisect_left(self.dias_uteis, desde)
@@ -193,7 +207,8 @@ class Gerador:
                 usado = self.uso[(d, dentista["consultorio"], periodo)]
                 if usado + duracao <= P.MINUTOS_PERIODO:
                     inicio = datetime(d.year, d.month, d.day, h, mi) + timedelta(minutes=usado)
-                    return d, periodo, inicio
+                    if paciente is None or self.livre(paciente, d, inicio, duracao):
+                        return d, periodo, inicio
         return None
 
     def criar_agendamento(self, paciente, dentista, horario, duracao, status, origem, base):
@@ -201,6 +216,7 @@ class Gerador:
         id_escala = self.abrir_escala(d, dentista, periodo)
         if status != "remarcado":
             self.uso[(d, dentista["consultorio"], periodo)] += duracao
+            self.ocupado[(paciente, d)].append((inicio, inicio + timedelta(minutes=duracao)))
         antecedencia = self.sorteio(*P.ANTECEDENCIA_AGENDAMENTO)
         solicitacao = min(d, max(base, P.INICIO, d - timedelta(days=antecedencia)))
         desmarcado_por = data_desmarcacao = None
@@ -219,7 +235,7 @@ class Gerador:
         """Marca o horário e, se o paciente falta ou desmarca, marca de novo."""
         origem, tentativas, base = None, 0, desde
         while True:
-            horario = self.achar_horario(dentista, desde, duracao, dias=dias, pausas=pausas)
+            horario = self.achar_horario(dentista, desde, duracao, dias=dias, pausas=pausas, paciente=paciente)
             if horario is None:
                 if origem is not None:  # remarcação sem novo horário vira desmarcação
                     self.t["agendamento"][-1]["status"] = "desmarcado"
@@ -269,11 +285,14 @@ class Gerador:
             return
         linha = {"id_agendamento": None, "id_tratamento": None, "id_acao": None}
         linha.update(ligacoes)
-        self.add("anotacao_prontuario", id_anotacao=self.novo_id("anotacao_prontuario"),
-                 id_paciente=paciente, data_hora=quando, tipo=tipo, anotacao=texto, **linha)
+        return self.add("anotacao_prontuario", id_anotacao=self.novo_id("anotacao_prontuario"),
+                        id_paciente=paciente, data_hora=quando, tipo=tipo, anotacao=texto, **linha)
 
-    def nova_parcela(self, tratamento, forma, numero, vencimento, valor, origem="plano",
+    def nova_parcela(self, tratamento, forma, vencimento, valor, origem="plano",
                      entrada=False, renegociacao=None):
+        # número em sequência dentro do tratamento, para não repetir entre plano, mensalidade e renegociação
+        self.numero_parcela[tratamento] += 1
+        numero = self.numero_parcela[tratamento]
         i = self.novo_id("parcela")
         linha = self.add("parcela", id_parcela=i, id_tratamento=tratamento, id_forma=self.forma[forma],
                          id_renegociacao_origem=renegociacao, id_renegociacao_substituta=None,
@@ -341,8 +360,8 @@ class Gerador:
     def plano_de_pagamento(self, paciente, trat, total, fechamento, autoligado=False, forma=None):
         """Escolhe a forma, cria as parcelas e define quando cada uma é paga.
 
-        Devolve as pausas do tratamento (só depois da mudança de cobrança) e se a
-        forma permite cancelamento com devolução.
+        Devolve se a forma permite cancelamento com devolução. As pausas do tratamento
+        (só depois da mudança de cobrança) ficam em self.pausas.
         """
         if forma is None:
             formas = list(P.FORMAS)
@@ -356,10 +375,10 @@ class Gerador:
                      id_tratamento=trat, data=fechamento, score=score, restricao=restricao, aprovado=aprovado)
             if not aprovado:
                 forma = "Cartão de crédito"
-        pausas, cancelavel = [], False
+        cancelavel = False
 
         if forma in ("Dinheiro", "PIX", "Cartão de débito"):
-            p = self.nova_parcela(trat, forma, 1, fechamento, total)
+            p = self.nova_parcela(trat, forma, fechamento, total)
             self.receber(p, fechamento, forma)
             self.vendas.append((fechamento, total, trat))
             cancelavel = True
@@ -369,7 +388,7 @@ class Gerador:
             n = self.sorteio(1, maximo)
             antecipa = not self.depois("caixa", fechamento)
             for k, valor in enumerate(self.dividir(total, n), start=1):
-                p = self.nova_parcela(trat, forma, k, somar_meses(fechamento, k), valor)
+                p = self.nova_parcela(trat, forma, somar_meses(fechamento, k), valor)
                 self.receber(p, fechamento if antecipa else p["vencimento"], forma)
             if antecipa:
                 self.movimentar(fechamento, "Antecipação do cartão", total * P.ANTECIPACAO, id_tratamento=None)
@@ -392,25 +411,30 @@ class Gerador:
                 dividida = not self.depois("credito", fechamento) and self.rng.random() < P.PARTE_ENTRADA_DIVIDIDA_ANTES
                 if dividida:
                     a, b = self.dividir(entrada_valor, 2)
-                    p1 = self.nova_parcela(trat, "PIX", 1, fechamento, a, entrada=True)
+                    p1 = self.nova_parcela(trat, "PIX", fechamento, a, entrada=True)
                     self.receber(p1, fechamento, "PIX")
-                    p2 = self.nova_parcela(trat, "Carnê", 2, somar_meses(fechamento, 1), b, entrada=True)
+                    p2 = self.nova_parcela(trat, "Carnê", somar_meses(fechamento, 1), b, entrada=True)
                     parcelas.append(p2)
                 else:
-                    p1 = self.nova_parcela(trat, self.escolher(["PIX", "Dinheiro"]), 1, fechamento,
+                    p1 = self.nova_parcela(trat, self.escolher(["PIX", "Dinheiro"]), fechamento,
                                            entrada_valor, entrada=True)
                     self.receber(p1, fechamento, "PIX")
                 self.vendas.append((fechamento, total, trat))
-            base = len(parcelas) + (1 if entrada_valor > 0 else 0)
             for k, valor in enumerate(self.dividir(restante, n), start=1):
-                parcelas.append(self.nova_parcela(trat, "Carnê", base + k, somar_meses(fechamento, k), valor))
+                parcelas.append(self.nova_parcela(trat, "Carnê", somar_meses(fechamento, k), valor))
             if entrada_valor == 0:
                 self.vendas.append((fechamento, total, trat))
-            pausas = self.pagar_carne(paciente, trat, parcelas, perfil, fechamento)
-        return pausas, cancelavel
+            self.pagar_carne(paciente, trat, parcelas, perfil, fechamento)
+        return cancelavel
+
+    def pausas_de(self, trat):
+        return [(r["linha"]["data_inicio"], r["linha"]["data_fim"]) for r in self.pausas[trat]]
+
+    def pausa_aberta(self, trat, d):
+        return any(a <= d and (b is None or d <= b) for a, b in self.pausas_de(trat))
 
     def pagar_carne(self, paciente, trat, parcelas, perfil, emissao):
-        pausas, parou = [], False
+        parou = False
         for idx, p in enumerate(parcelas):
             if p["id_renegociacao_substituta"] is not None:
                 continue
@@ -421,35 +445,38 @@ class Gerador:
             # Depois da mudança: renegociação na negativação e pausa do tratamento
             if self.depois("cobranca", venc) and (pagamento is None or (pagamento - venc).days > P.DIAS_ATE_PAUSA):
                 inicio_pausa = venc + timedelta(days=P.DIAS_ATE_PAUSA)
-                if inicio_pausa <= P.FIM and not pausas:
+                if inicio_pausa <= P.FIM and not self.pausa_aberta(trat, inicio_pausa):
                     fim_pausa = pagamento if pagamento is not None and pagamento <= P.FIM else None
-                    pausas.append((inicio_pausa, fim_pausa))
-                    self.add("pausa_tratamento", id_pausa=self.novo_id("pausa_tratamento"),
-                             id_tratamento=trat, data_inicio=inicio_pausa, data_fim=fim_pausa)
-                    self.anotar(paciente, inicio_pausa, "clinica",
-                                "Tratamento pausado por falta de pagamento, conforme contrato.", id_tratamento=trat)
+                    linha = self.add("pausa_tratamento", id_pausa=self.novo_id("pausa_tratamento"),
+                                     id_tratamento=trat, data_inicio=inicio_pausa, data_fim=fim_pausa)
+                    nota = self.anotar(paciente, inicio_pausa, "clinica",
+                                       "Tratamento pausado por falta de pagamento, conforme contrato.", id_tratamento=trat)
+                    self.pausas[trat].append({"linha": linha, "nota": nota})
                 data_reneg = venc + timedelta(days=self.sorteio(*P.DIAS_ATE_RENEGOCIAR))
                 if pagamento is None and data_reneg <= P.FIM and self.rng.random() < P.PARTE_RENEGOCIA:
                     self.cobrar(paciente, p, data_reneg)
                     self.renegociar(paciente, trat, parcelas[idx:], data_reneg)
-                    return pausas
+                    return
             if pagamento is not None and pagamento <= P.FIM:
                 self.receber(p, pagamento, "Carnê")
             self.cobrar(paciente, p, pagamento)
-        return pausas
 
     def renegociar(self, paciente, trat, abertas, quando):
         i = self.novo_id("renegociacao")
         self.add("renegociacao", id_renegociacao=i, id_tratamento=trat, data=quando)
+        # a renegociação encerra a pausa: o tratamento volta a partir desta data
+        for r in self.pausas[trat]:
+            pa = r["linha"]
+            if pa["data_inicio"] <= quando and (pa["data_fim"] is None or pa["data_fim"] > quando):
+                pa["data_fim"] = quando
         total = 0.0
         for p in abertas:
             p["id_renegociacao_substituta"] = i
             total += p["valor"]
         n = self.sorteio(*P.PARCELAS_RENEGOCIACAO)
-        numero = max(p["numero"] for p in self.t["parcela"] if p["id_tratamento"] == trat)
         paga = self.rng.random() < P.PARTE_PAGA_RENEGOCIACAO
         for k, valor in enumerate(self.dividir(dinheiro(total), n), start=1):
-            p = self.nova_parcela(trat, "Carnê", numero + k, somar_meses(quando, k), valor,
+            p = self.nova_parcela(trat, "Carnê", somar_meses(quando, k), valor,
                                   origem="renegociacao", renegociacao=i)
             pagamento = max(quando, p["vencimento"] - timedelta(days=self.sorteio(*P.PAGA_ANTES_DO_VENCIMENTO))) if paga else None
             if pagamento is not None and pagamento <= P.FIM:
@@ -477,13 +504,17 @@ class Gerador:
                 self.uma_consulta(canal, dia, camila, nome_fase)
 
     def uma_consulta(self, canal, dia, camila, nome_fase):
-        tipo, paciente = "avaliativa", None
-        if canal == "Planejamento" and self.com_tratamento:
-            paciente = self.com_tratamento[self.sorteio(0, len(self.com_tratamento) - 1)]
+        tipo, paciente = "inicial", None
+        ja_fecharam = [p for p in self.com_tratamento if self.pacientes[p]["fechou_em"] < dia] \
+            if canal == "Planejamento" else []
+        if ja_fecharam:
+            paciente = ja_fecharam[self.sorteio(0, len(ja_fecharam) - 1)]
             tipo = "planejamento"
         elif canal == "Lista de reativação":
             limite = dia - timedelta(days=30 * P.MESES_SEM_VISITA_REVISAO)
-            antigos = [p for p, info in self.pacientes.items() if info["ultima_visita"] < limite]
+            # revisão: terminou tudo o que foi aprovado e já passou o prazo para voltar
+            antigos = [p for p, info in self.pacientes.items()
+                       if info["ultima_visita"] < limite and info["livre_em"] is not None and info["livre_em"] <= limite]
             if antigos:
                 paciente = antigos[self.sorteio(0, len(antigos) - 1)]
                 tipo = "revisao"
@@ -491,8 +522,14 @@ class Gerador:
             if canal in ("Planejamento", "Lista de reativação"):
                 canal = "Indicação"
             paciente = self.novo_paciente(dia, menor_12=self.rng.random() < P.PARTE_MENOR_12)
-        resultado = self.marcar_ate_realizar(paciente, camila, dia, P.CONSULTA_DURACAO,
-                                             dias=camila["dias"])
+        dentista, dias = camila, None
+        if tipo != "planejamento" and dia.weekday() not in camila["dias"]:
+            if self.depois("agenda", dia):
+                # o clínico geral faz a consulta nos dias sem a dentista de consultas
+                dentista, dias = self.dent["Clínico geral"], P.DIAS_CONSULTA_CLINICO
+            elif self.rng.random() < P.PARTE_DESISTE_SEM_CONSULTA:
+                return  # não havia consulta no dia e o paciente desistiu de esperar
+        resultado = self.marcar_ate_realizar(paciente, dentista, dia, P.CONSULTA_DURACAO, dias=dias)
         if resultado is None:
             return
         ag, d = resultado
@@ -503,7 +540,7 @@ class Gerador:
             modalidade = "paga" if self.rng.random() < P.PARTE_PAGA_MAIOR_12 else "doacao"
         valor = self.preco("Consulta", d)
         desconto = valor if modalidade == "doacao" else 0.0
-        proc = self.registrar_procedimento(ag, d, "Consulta", camila, valor, desconto, P.CONSULTA_DURACAO)
+        proc = self.registrar_procedimento(ag, d, "Consulta", dentista, valor, desconto, P.CONSULTA_DURACAO)
         self.add("consulta", id_consulta=proc, id_canal=self.canal[canal], tipo=tipo, modalidade=modalidade)
         if modalidade != "doacao":
             self.movimentar(d, "Consulta paga", valor, id_procedimento=proc)
@@ -517,6 +554,7 @@ class Gerador:
             self.tratamento_ortodontia(paciente, proc, d)
 
     def novo_tratamento(self, paciente, consulta, fechamento, tipo, mensalidade=None):
+        self.pacientes[paciente]["fechou_em"] = min(self.pacientes[paciente]["fechou_em"], fechamento)
         i = self.novo_id("tratamento")
         linha = self.add("tratamento", id_tratamento=i, id_paciente=paciente, id_consulta=consulta, tipo=tipo,
                          data_fechamento=fechamento, mensalidade=mensalidade, data_conclusao=None,
@@ -543,15 +581,16 @@ class Gerador:
             itens.append(item)
         bruto = sum(it["valor_tabela"] for it in itens)
         if legado:
-            pausas, cancelavel = [], False
+            cancelavel = False
         else:
-            pausas, cancelavel = self.plano_e_desconto(paciente, trat, itens, bruto, fechamento)
+            cancelavel = self.plano_e_desconto(paciente, trat, itens, bruto, fechamento)
             self.anotar(paciente, fechamento, "negociacao",
                         f"Fechou tratamento com {len(itens)} procedimentos.", id_tratamento=trat)
         total = sum(it["valor_tabela"] - it["desconto"] for it in itens)
         self.com_tratamento.append(paciente)
         inicio = max(fechamento, P.INICIO) if legado else fechamento
-        self.executar_itens(paciente, trat, linha, itens, inicio, pausas, cancelavel, total)
+        self.executar_itens(paciente, trat, linha, itens, inicio, cancelavel, total)
+        self.terminar_em(paciente, linha["data_conclusao"] or linha["data_cancelamento"] or date.max)
 
     def plano_e_desconto(self, paciente, trat, itens, bruto, fechamento):
         # Desconto à vista decidido antes das parcelas, para a soma bater com o total
@@ -564,14 +603,16 @@ class Gerador:
         total = dinheiro(sum(it["valor_tabela"] - it["desconto"] for it in itens))
         return self.plano_de_pagamento(paciente, trat, total, fechamento, forma=forma)
 
-    def executar_itens(self, paciente, trat, linha, itens, fechamento, pausas, cancelavel, total):
+    def executar_itens(self, paciente, trat, linha, itens, fechamento, cancelavel, total):
         cancela = cancelavel and len(itens) > 1 and self.rng.random() < P.PARTE_CANCELADOS
         para_em = self.sorteio(1, len(itens) - 1) if cancela else None
         desde = fechamento + timedelta(days=self.sorteio(*P.DIAS_ATE_PRIMEIRO_ITEM))
-        realizado_valor, ultimo, k = 0.0, None, 0
+        realizado_valor, ultimo, ultimo_retorno, k = 0.0, None, None, 0
         while k < len(itens):
             if para_em is not None and k >= para_em:
                 quando = (ultimo or fechamento) + timedelta(days=7)
+                if ultimo_retorno is not None:  # não cancela antes de um retorno já feito
+                    quando = max(quando, ultimo_retorno + timedelta(days=1))
                 if quando > P.FIM:
                     break
                 for it in itens[k:]:
@@ -589,7 +630,7 @@ class Gerador:
             dentista = self.dent[esp]
             duracoes = [self.duracao(it["_tipo"]) for it in grupo]
             res = self.marcar_ate_realizar(paciente, dentista, desde, sum(duracoes),
-                                           itens=[it["id_item"] for it in grupo], pausas=pausas)
+                                           itens=[it["id_item"] for it in grupo], pausas=self.pausas_de(trat))
             if res is None:
                 return
             ag, d = res
@@ -597,7 +638,9 @@ class Gerador:
                 self.registrar_procedimento(ag, d, it["_tipo"], dentista, it["valor_tabela"], it["desconto"],
                                             dur, item=it["id_item"])
                 realizado_valor += it["valor_tabela"] - it["desconto"]
-                self.retorno(paciente, trat, it["_tipo"], d)
+                dr = self.retorno(paciente, trat, it["_tipo"], d)
+                if dr is not None:
+                    ultimo_retorno = max(ultimo_retorno or dr, dr)
             ultimo, k = d, k + len(grupo)
             desde = d + timedelta(days=self.sorteio(*P.DIAS_ENTRE_ITENS))
         if k == len(itens) and ultimo is not None:
@@ -616,11 +659,13 @@ class Gerador:
             return
         dentista = self.dent["Clínico geral"]
         res = self.marcar_ate_realizar(paciente, dentista, d + timedelta(days=self.sorteio(*P.DIAS_ATE_RETORNO)),
-                                       P.PROCEDIMENTOS["Retorno"][1])
-        if res is not None:
-            ag, dr = res
-            self.registrar_procedimento(ag, dr, "Retorno", dentista, 0.0, 0.0, P.PROCEDIMENTOS["Retorno"][1],
-                                        tratamento=trat)
+                                       P.PROCEDIMENTOS["Retorno"][1], pausas=self.pausas_de(trat))
+        if res is None:
+            return None
+        ag, dr = res
+        self.registrar_procedimento(ag, dr, "Retorno", dentista, 0.0, 0.0, P.PROCEDIMENTOS["Retorno"][1],
+                                    tratamento=trat)
+        return dr
 
     # ---------- ortodontia ----------
 
@@ -662,6 +707,7 @@ class Gerador:
         if not autoligado:
             info["perfil"] = None
         self.ortodontia.append(info)
+        self.terminar_em(paciente, somar_meses(P.INICIO, info["fim"]))
 
     def ortodontia_do_mes(self, m, inicio_mes, dias_mes):
         dentista = self.dent["Ortodontia"]
@@ -678,20 +724,18 @@ class Gerador:
                 if info["perfil"] is None:
                     info["perfil"] = self.sortear_perfil(inicio_mes)
                 venc = date(inicio_mes.year, inicio_mes.month, P.DIA_VENCIMENTO_RECORRENTE)
-                p = self.nova_parcela(trat, "Carnê", m, venc, info["mensalidade"], origem="recorrente")
+                p = self.nova_parcela(trat, "Carnê", venc, info["mensalidade"], origem="recorrente")
                 self.pagar_carne(paciente, trat, [p], info["perfil"], venc - timedelta(days=P.DIA_VENCIMENTO_RECORRENTE - 1))
             if m in info["sumido"] or self.rng.random() >= presenca:
                 continue
             dia = dias_mes[self.sorteio(0, len(dias_mes) - 1)]
-            horario = (self.achar_horario(dentista, dia, P.PROCEDIMENTOS["Manutenção ortodôntica"][1],
-                                          dias=[0, 1], ate=fim_mes)
-                       or self.achar_horario(dentista, dias_mes[0], P.PROCEDIMENTOS["Manutenção ortodôntica"][1],
-                                             dias=[0, 1], ate=fim_mes)
-                       or self.achar_horario(dentista, dias_mes[0], P.PROCEDIMENTOS["Manutenção ortodôntica"][1],
-                                             dias=[P.DIA_EXTRA_ORTODONTIA], ate=fim_mes))
+            dur = P.PROCEDIMENTOS["Manutenção ortodôntica"][1]
+            extra = dict(ate=fim_mes, pausas=self.pausas_de(trat), paciente=paciente)
+            horario = (self.achar_horario(dentista, dia, dur, dias=[0, 1], **extra)
+                       or self.achar_horario(dentista, dias_mes[0], dur, dias=[0, 1], **extra)
+                       or self.achar_horario(dentista, dias_mes[0], dur, dias=[P.DIA_EXTRA_ORTODONTIA], **extra))
             if horario is None:
                 continue
-            dur = P.PROCEDIMENTOS["Manutenção ortodôntica"][1]
             falta = self.rng.random() < P.PARTE_FALTA
             ag = self.criar_agendamento(paciente, dentista, horario, dur, "falta" if falta else "realizado",
                                         None, horario[0])
@@ -703,10 +747,13 @@ class Gerador:
             self.registrar_procedimento(ag, d, "Manutenção ortodôntica", dentista, valor, 0.0, dur, tratamento=trat)
             if not info["autoligado"] and not recorrente:
                 forma = self.escolher(list(P.FORMAS_NA_VISITA), list(P.FORMAS_NA_VISITA.values()))
-                p = self.nova_parcela(trat, forma, m, d, valor, origem="visita")
+                p = self.nova_parcela(trat, forma, d, valor, origem="visita")
                 self.receber(p, d, forma)
             if m == info["fim"]:
-                info["linha"]["data_conclusao"] = max(d, info["linha"]["data_fechamento"])
+                fim = max(d, info["linha"]["data_fechamento"])
+                if recorrente and not info["autoligado"]:  # a última mensalidade vence antes de concluir
+                    fim = max(fim, date(inicio_mes.year, inicio_mes.month, P.DIA_VENCIMENTO_RECORRENTE))
+                info["linha"]["data_conclusao"] = fim
 
     def ortodontia_inicial(self):
         self.ortodontia = []
@@ -723,7 +770,8 @@ class Gerador:
     def fila_do_mes(self, dias_mes):
         for _ in range(int(self.rng.poisson(P.FILA_POR_MES))):
             entrada = dias_mes[self.sorteio(0, len(dias_mes) - 1)]
-            paciente = list(self.pacientes)[self.sorteio(0, len(self.pacientes) - 1)]
+            cadastrados = [p for p, info in self.pacientes.items() if info["cadastro"] <= entrada]
+            paciente = cadastrados[self.sorteio(0, len(cadastrados) - 1)]
             if self.rng.random() < P.PARTE_DESISTE_FILA:
                 saida, resultado = entrada + timedelta(days=P.DIAS_DESISTENCIA_FILA), "desistiu"
             else:
@@ -733,6 +781,21 @@ class Gerador:
             self.add("fila_espera", id_fila=self.novo_id("fila_espera"), id_paciente=paciente,
                      id_especialidade=self.esp[self.escolher(["Cirurgia", "Ortodontia"])],
                      data_entrada=entrada, data_saida=saida, resultado=resultado)
+
+    def tirar_pausas_depois_do_fim(self):
+        """Pausa que começaria depois de o tratamento terminar não acontece: sai a pausa e a anotação."""
+        trat = {t["id_tratamento"]: t for t in self.t["tratamento"]}
+        sair_pausa, sair_nota = set(), set()
+        for id_trat, lista in self.pausas.items():
+            t = trat[id_trat]
+            fim = t["data_conclusao"] or t["data_cancelamento"]
+            for r in lista:
+                if fim is not None and r["linha"]["data_inicio"] > fim:
+                    sair_pausa.add(r["linha"]["id_pausa"])
+                    if r["nota"] is not None:
+                        sair_nota.add(r["nota"]["id_anotacao"])
+        self.t["pausa_tratamento"] = [x for x in self.t["pausa_tratamento"] if x["id_pausa"] not in sair_pausa]
+        self.t["anotacao_prontuario"] = [x for x in self.t["anotacao_prontuario"] if x["id_anotacao"] not in sair_nota]
 
     # ---------- caixa ----------
 
@@ -758,6 +821,8 @@ class Gerador:
         nova("Eventuais", "despesa", "eventual")
         nova("Devolução", "despesa", "devolucao")
         nova("Parcela do empréstimo", "despesa", "financiamento")
+        nova("Amortização extra do empréstimo", "despesa", "amortizacao")
+        nova("Reforma", "despesa", "investimento")
         nova("Antecipação do cartão", "despesa", "antecipacao")
 
     def regras_e_regua(self):
@@ -784,13 +849,15 @@ class Gerador:
         self.movimentar(P.INICIO, "Saldo inicial", P.SALDO_INICIAL)
         e = P.EMPRESTIMO
         id_emp = self.novo_id("emprestimo")
-        self.add("emprestimo", id_emprestimo=id_emp, data_contratacao=e["data"], valor=e["valor"],
-                 taxa_mensal=e["taxa_mensal"], qtd_parcelas=e["parcelas"])
-        self.movimentar(e["data"], "Empréstimo recebido", e["valor"], id_emprestimo=id_emp)
         j = e["taxa_mensal"]
         pmt = dinheiro(e["valor"] * j / (1 - (1 + j) ** -e["parcelas"]))
+        self.add("emprestimo", id_emprestimo=id_emp, data_contratacao=e["data"], valor=e["valor"],
+                 taxa_mensal=j, qtd_parcelas=e["parcelas"])
+        self.movimentar(e["data"], "Empréstimo recebido", e["valor"], id_emprestimo=id_emp)
         for k in range(1, e["parcelas"] + 1):
             self.movimentar(somar_meses(e["data"], k), "Parcela do empréstimo", pmt, id_emprestimo=id_emp)
+        for dia, valor in P.REFORMA:
+            self.movimentar(dia, "Reforma", valor)
 
         tabela_repasse = {n: v[3] for n, v in P.PROCEDIMENTOS.items()}
         tabela_lab = {n: v[4] for n, v in P.PROCEDIMENTOS.items()}
@@ -851,6 +918,32 @@ class Gerador:
                 comissao += regra["bonus"][1] * sum(1 for v in vendas_mes[chave] if v > regra["bonus"][0])
             for quando in pagamentos:
                 self.movimentar(quando.replace(day=P.DIA_PAGAMENTO_FIXO), "Dentista de consultas", comissao)
+        self.amortizar(id_emp, pmt)
+
+    def amortizar(self, emprestimo, parcela):
+        """No último dia do mês, com o lucro já conhecido, paga uma parte a mais da parcela."""
+        inicio = self.marco["emprestimo"]
+        for crescimento, parte in P.FAIXAS_AMORTIZACAO:
+            self.add("faixa_amortizacao", id_faixa=self.novo_id("faixa_amortizacao"), id_emprestimo=emprestimo,
+                     vigencia_inicio=inicio, crescimento_minimo=crescimento, parte_da_parcela=parte)
+        categorias = {c["id_categoria"]: c for c in self.t["categoria_financeira"]}
+        lucro = defaultdict(float)
+        for mv in self.t["movimentacao"]:
+            c = categorias[mv["id_categoria"]]
+            chave = (mv["data"].year, mv["data"].month)
+            if c["tipo"] == "receita" and c["grupo"] == "venda":
+                lucro[chave] += mv["valor"]
+            elif c["tipo"] == "despesa" and c["grupo"] != "investimento":
+                lucro[chave] -= mv["valor"]
+        mes = inicio
+        while mes <= P.FIM:
+            anterior = somar_meses(mes, -1)
+            atual, passado = (round(lucro[(m.year, m.month)], 2) for m in (mes, anterior))
+            cresceu = round(atual / passado - 1, 6) if passado > 0 else 0.0  # depois de um prejuízo, vale o mínimo
+            parte = max(p for minimo, p in P.FAIXAS_AMORTIZACAO if minimo == 0 or cresceu >= minimo)
+            self.movimentar(somar_meses(mes, 1) - UM_DIA, "Amortização extra do empréstimo", parcela * parte,
+                            id_emprestimo=emprestimo)
+            mes = somar_meses(mes, 1)
 
     # ---------- execução ----------
 
@@ -860,7 +953,8 @@ class Gerador:
         self.regras_e_regua()
         self.calendario()
         for _ in range(P.PACIENTES_ANTIGOS):
-            self.novo_paciente(P.INICIO - timedelta(days=self.sorteio(*P.DIAS_DE_CADASTRO_ANTIGOS)))
+            antigo = self.novo_paciente(P.INICIO - timedelta(days=self.sorteio(*P.DIAS_DE_CADASTRO_ANTIGOS)))
+            self.terminar_em(antigo, self.pacientes[antigo]["ultima_visita"])  # já tinham terminado o tratamento
         self.ortodontia_inicial()
         for _ in range(P.TRATAMENTOS_EM_ANDAMENTO):
             fechamento = P.INICIO - timedelta(days=self.sorteio(*P.DIAS_DESDE_FECHAMENTO_EM_ANDAMENTO))
@@ -873,6 +967,7 @@ class Gerador:
             self.consultas_do_mes(m, inicio_mes, dias_mes)
             self.fila_do_mes(dias_mes)
         self.caixa()
+        self.tirar_pausas_depois_do_fim()
         for it in self.t["item_tratamento"]:
             it.pop("_tipo", None)
         return self.t
