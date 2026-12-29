@@ -2,6 +2,8 @@
 
 Diagnóstico de uma clínica odontológica com dados: do sintoma à causa, e da causa a uma solução que se pode medir.
 
+**[Abrir o dashboard](https://odonto-analytics.streamlit.app/)** (se estiver em pausa, clique no botão para reativar e espere cerca de um minuto)
+
 > **Sobre os dados:** o cenário parte da minha passagem por uma única clínica real, não identificada: a rotina, os problemas e as soluções serviram de referência. Os valores do cenário foram alterados, e todos os registros (pacientes, dentistas, agendamentos e pagamentos) são fictícios, gerados por código. Para respeitar a LGPD e a confidencialidade do negócio, a clínica virou uma versão fictícia, a **Clínica Modelo**. Os dados vão de janeiro de 2024 a março de 2026, mês em que saí da gerência.
 
 ![Página inicial do dashboard](assets/screenshots/01-inicio.png)
